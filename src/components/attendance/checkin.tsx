@@ -41,7 +41,7 @@ export function useDayState() {
   const day = att.days(meId, today, today)[0];
   const todays = mine.filter((r) => r.date === today);
   const asked = new Set((data?.requests ?? []).filter((q) => q.kind === "checkout" && q.status === "Pending").map((q) => q.taskId));
-  const stale = mine.filter((r) => !r.checkOut && r.date < today && r.date >= addDaysStr(today, -14) && !asked.has(r.attId)).sort((a, b) => a.date.localeCompare(b.date));
+  const stale = !worker ? [] : mine.filter((r) => !r.checkOut && r.date < today && r.date >= addDaysStr(today, -14) && !asked.has(r.attId)).sort((a, b) => a.date.localeCompare(b.date));
   const open = todays.find((r) => !r.checkOut);
   const kioskOnly = s.ATT_SELF_PUNCH === "N" && !allow("attendance", "manage");
   const workingDay = !!day && day.status !== "off" && day.status !== "holiday" && day.status !== "leave";

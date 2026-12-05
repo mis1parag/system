@@ -1,6 +1,6 @@
 // The fixed 30-day salary rule, worked hours, deductions and overtime — the pure calculation (no server).
 //   node --no-warnings tools/test-pay30.mjs
-import { calcPay, PAY_MONTH_DAYS } from "../src/lib/payroll-calc.ts";
+import { calcPay, PAY_MONTH_DAYS, sundayCandidates } from "../src/lib/payroll-calc.ts";
 import { attSettings, personReport } from "../src/lib/attendance.ts";
 
 let pass = 0, failed = 0;
@@ -103,5 +103,43 @@ ok(rep.overtimeHours === 1.5 + 2 + 5 && rep.reqHours === 26 * 9, "overtime = 1.5
 ok(attSettings({}).reqHours === 9 && attSettings({ ATT_STD_HOURS: "10" }).reqHours === 10 && attSettings({ ATT_STD_HOURS: "10", PAY_REQ_HOURS: "8" }).reqHours === 8, "required hours: normal hours unless the salary rule says otherwise");
 ok(attSettings({}).otMinMinutes === 30 && attSettings({ PAY_OT_MIN_MINUTES: "0" }).otMinMinutes === 0 && attSettings({ PAY_OT_MIN_MINUTES: "15" }).otMinMinutes === 15, "the overtime minimum follows the setting (0 is allowed)");
 
+section("Sunday (weekly off) is not paid when the week was not worked");
+// October 2026: Sundays are the 4th, 11th, 18th and 25th; the 1st is a Thursday. The week of Sunday 11 Oct is Mon 5 – Sun 11.
+const rules = { minWorkDays: 3, sundayStreak: 4 };
+const cut = (special, r = rules, from = "2026-10-01", to = "2026-10-31", covered) => sundayCandidates(month("2026-10", special), r, from, to, covered).map((c) => c.date.slice(8));
+ok(cut({}).length === 0, "a full week of work: every Sunday is paid");
+ok(cut({ "2026-10-05": 0, "2026-10-06": 0, "2026-10-07": 0 }).length === 0, "3 days off in a week (3 worked): the Sunday is still paid");
+ok(cut({ "2026-10-05": 0, "2026-10-06": 0, "2026-10-07": 0, "2026-10-08": 0 }).join() === "11", "4 days off in the week (only 2 worked, less than 3): that Sunday is deducted");
+const why = sundayCandidates(month("2026-10", { "2026-10-05": 0, "2026-10-06": 0, "2026-10-07": 0, "2026-10-08": 0 }), rules, "2026-10-01", "2026-10-31")[0].why;
+ok(/worked 2 of the 3 days needed/.test(why), "the reason is given: " + why);
+ok(cut({ "2026-10-09": 0, "2026-10-10": 0, "2026-10-12": 0, "2026-10-13": 0 }).join() === "11", "Fri + Sat + Mon + Tue absent (4 in a row around the Sunday): the Sunday in the middle is deducted, although each week was worked 4 days");
+ok(cut({ "2026-10-09": 0, "2026-10-10": 0, "2026-10-12": 0, "2026-10-13": 0 }, { minWorkDays: 3, sundayStreak: 0 }).length === 0 && cut({ "2026-10-09": 0, "2026-10-10": 0, "2026-10-12": 0 }).length === 0, "3 in a row around it is not enough; and the streak rule can be switched off");
+ok(cut({ "2026-10-05": 0, "2026-10-06": 0, "2026-10-07": 0, "2026-10-08": 0 }, { minWorkDays: 0, sundayStreak: 0 }).length === 0, "both rules off: nothing is deducted");
+ok(cut({ "2026-10-05": "leave", "2026-10-06": "leave", "2026-10-07": "leave", "2026-10-08": "leave" }).length === 0, "approved leave counts as worked: nobody loses a Sunday for a leave");
+ok(cut({ "2026-10-05": 0, "2026-10-06": 0, "2026-10-07": 0, "2026-10-08": 0 }, rules, "2026-10-01", "2026-10-31", new Set(["2026-10-05", "2026-10-06"])).length === 0, "absences payroll waived count as worked");
+ok(cut({ "2026-10-05": 4.5, "2026-10-06": 4.5, "2026-10-07": 0, "2026-10-08": 0, "2026-10-09": 0 }).join() === "11" && cut({ "2026-10-05": 4.5, "2026-10-06": 4.5, "2026-10-07": 4.5, "2026-10-08": 4.5, "2026-10-09": 4.5, "2026-10-10": 4.5 }).length === 0 && cut({ "2026-10-05": 4.5, "2026-10-06": 4.5, "2026-10-07": 4.5, "2026-10-08": 4.5, "2026-10-09": 4.5, "2026-10-10": 0 }).join() === "11", "half days count a half: Mon+Tue half and Sat full (2 worked) is cut; six half days (3 worked) is paid; five half days (2.5) is cut");
+ok(cut({ "2026-10-05": "holiday", "2026-10-06": "holiday", "2026-10-07": "holiday", "2026-10-08": "holiday", "2026-10-09": 0, "2026-10-10": 0 }).join() === "11" && cut({ "2026-10-05": "holiday", "2026-10-06": "holiday", "2026-10-07": "holiday", "2026-10-08": "holiday" }).length === 0, "a week with holidays needs only as many days as it has: 2 working days, both missed = cut; both worked = paid");
+ok(cut({ "2026-10-26": 0, "2026-10-27": 0, "2026-10-28": 0, "2026-10-29": 0 }, rules, "2026-10-01", "2026-10-31").length === 0, "(the Sunday of that week is 1 November, outside October)");
+const both = [...month("2026-10", { "2026-10-26": 0, "2026-10-27": 0, "2026-10-28": 0, "2026-10-29": 0 }), ...month("2026-11")];
+ok(sundayCandidates(both, rules, "2026-11-01", "2026-11-30").map((c) => c.date).join() === "2026-11-01", "a week that crosses the month end is judged whole: the 1st of November is cut for the absences of last week of October");
+const future = month("2026-10"); for (const d of future.slice(11, 18)) { d.status = "future"; d.hours = 0; }
+ok(sundayCandidates(future, rules, "2026-10-01", "2026-10-31").every((c) => c.date !== "2026-10-18"), "a week that is not over yet is not judged");
+
+section("…and it costs a day's salary on the slip");
+const sp4 = { "2026-10-05": 0, "2026-10-06": 0, "2026-10-07": 0, "2026-10-08": 0 };
+let c3 = pay("2026-10", sp4, rules);
+ok(c3.lopDays === 4 && c3.sundayDays === 1 && c3.sundayAmount === 1000 && c3.paidDays === 25 && c3.sundayDates[0].date === "2026-10-11", "4 absent days + the Sunday: 5 days of salary lost (paid days 25 of 30)");
+c3 = pay("2026-10", sp4, rules, 30000, [{ date: "2026-10-11", kind: "sunday", reason: "official work" }]);
+ok(c3.sundayDays === 0 && c3.sundayAmount === 0 && c3.sundayAll.length === 1 && c3.waived.some((w) => w.kind === "sunday") && c3.paidDays === 26, "payroll can waive the Sunday: it is paid again (and the waiver is listed)");
+c3 = pay("2026-10", sp4, { minWorkDays: 0, sundayStreak: 0 });
+ok(c3.sundayDays === 0 && c3.paidDays === 26, "with both rules off the old salary stands");
+c3 = calcPay({ period: "2026-11", days: month("2026-11"), weekDays: both, gross: 30000, waivers: [], rules });
+ok(c3.sundayDays === 1 && c3.sundayAmount === 1000, "November: the Sunday that belongs to last week of October is deducted in November's salary");
+
+
+// a new joiner is not cut for the week they joined (no attendance before their first day)
+const joiner = month("2026-10", { "2026-10-01": 0, "2026-10-02": 0, "2026-10-03": 0, "2026-10-05": 0, "2026-10-06": 0, "2026-10-07": 0, "2026-10-08": 0 });
+ok(sundayCandidates(joiner, rules, "2026-10-01", "2026-10-31", new Set(), "2026-10-09").length === 0, "joined on 9 Oct: the weeks before that are not judged");
+ok(sundayCandidates(joiner, rules, "2026-10-01", "2026-10-31", new Set(), "").length > 0, "…without a joining date the same absences are cut");
 console.log(`\n${pass} passed, ${failed} failed`);
 process.exitCode = failed ? 1 : 0;

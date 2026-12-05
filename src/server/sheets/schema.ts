@@ -286,6 +286,8 @@ export const DEFAULT_SETTINGS: [string, string, string][] = [
   ["PAY_OT_MULTIPLIER", "1", "Salary: overtime is paid at the hourly rate (per-day salary ÷ required hours) × this number. 1 = same rate, 1.5 = time and a half, 0 = overtime is shown but not paid"],
   ["PAY_OT_MIN_MINUTES", "30", "Salary: extra time shorter than this many minutes is not counted as overtime"],
   ["PAY_PRORATE", "N", "Salary: N = a half day costs half a day and an absence a full day. Y = deduct in proportion to the hours NOT worked (for example 3 of 6 hours = half a day)"],
+  ["PAY_MIN_WORK_DAYS", "3", "Salary: a week with fewer than this many days worked costs its Sunday (weekly off). 0 = rule off"],
+  ["PAY_SUNDAY_STREAK", "4", "Salary: this many absent working days in a row around a Sunday cost that Sunday. 0 = rule off"],
   ["PAY_EMAIL_SLIPS", "Y", "Salary: Y = a salary slip is e-mailed to the employee when it is published (needs SMTP_URL and the person's email)"],
   ["PAY_EMAIL_ATTACH", "Y", "Salary: Y = the e-mail also carries the slip as an attachment, N = only a private link (opens after sign-in as the employee)"],
   ["ATT_SELF_PUNCH", "Y", "Attendance: Y = people can check in / out from their own phone or PC, N = only at the office kiosk"],

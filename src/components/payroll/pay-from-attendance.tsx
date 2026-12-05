@@ -13,8 +13,8 @@ import { rupees } from "@/lib/money";
 import { cn } from "@/lib/utils";
 
 interface Line { label: string; amount: number }
-interface Waiver { waiverId: string; date: string; kind: "absent" | "late"; reason: string }
-interface Calc { daysInMonth: number; present: number; half: number; leave: number; offDays: number; absentDates: string[]; halfDates: string[]; lateDates: string[]; lopDays: number; lateDeductDays: number; paidDays: number; perDay: number; lopAmount: number; lateAmount: number; payDays: number; reqHours: number; workedHours: number; overtimeHours: number; overtimeAmount: number; hourlyRate: number; reqHoursPerDay: number }
+interface Waiver { waiverId: string; date: string; kind: "absent" | "late" | "sunday"; reason: string }
+interface Calc { daysInMonth: number; present: number; half: number; leave: number; offDays: number; absentDates: string[]; halfDates: string[]; lateDates: string[]; lopDays: number; lateDeductDays: number; paidDays: number; perDay: number; lopAmount: number; lateAmount: number; sundayAll: { date: string; why: string }[]; sundayDays: number; sundayAmount: number; payDays: number; reqHours: number; workedHours: number; overtimeHours: number; overtimeAmount: number; hourlyRate: number; reqHoursPerDay: number }
 interface Row { userId: string; name: string; empCode: string; department: string; hasStructure: boolean; gross: number; fixedDeductions: number; calc: Calc | null; net: number | null; slip: { slipId: string; status: string } | null; waivers: Waiver[] }
 interface Preview { period: string; provisional: boolean; lateMarks: number; rows: Row[] }
 interface Structure { userId: string; earnings: Line[]; deductions: Line[]; gross: number; note: string; updatedAt: string }
@@ -25,7 +25,7 @@ export function PayFromAttendance() {
   const [period, setPeriod] = useState(today.slice(0, 7));
   const [pv, setPv] = useState<Preview | null>(null);
   const [error, setError] = useState("");
-  const [waive, setWaive] = useState<{ row: Row; date: string; kind: "absent" | "late" } | null>(null);
+  const [waive, setWaive] = useState<{ row: Row; date: string; kind: "absent" | "late" | "sunday" } | null>(null);
   const [setSalary, setSetSalary] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const canMake = isSuper || allow("payroll", "create");
@@ -82,13 +82,13 @@ export function PayFromAttendance() {
               ) : (<>
                 <td className="text-xs tabular-nums"><div>{r.calc.present}{r.calc.half ? ` + ${r.calc.half}½` : ""} present · {r.calc.leave} leave · {r.calc.offDays} off</div><div className="text-muted-foreground">{r.calc.lateDates.length} late</div><div className="text-muted-foreground">{r.calc.workedHours} h worked of {r.calc.reqHours} h</div>{r.calc.overtimeHours > 0 && <div className="font-medium text-emerald-700">+{r.calc.overtimeHours} h overtime · {rupees(r.calc.overtimeAmount)}</div>}</td>
                 <td className="min-w-52 text-xs">
-                  {r.calc.absentDates.length + r.calc.halfDates.length + r.calc.lateDates.length === 0 && <span className="text-muted-foreground">Full pay</span>}
+                  {r.calc.absentDates.length + r.calc.halfDates.length + r.calc.lateDates.length + r.calc.sundayAll.length === 0 && <span className="text-muted-foreground">Full pay</span>}
                   <div className="flex flex-wrap gap-1">
-                    {[...r.calc.absentDates.map((d) => ({ d, k: "absent" as const, half: false })), ...r.calc.halfDates.map((d) => ({ d, k: "absent" as const, half: true })), ...r.calc.lateDates.map((d) => ({ d, k: "late" as const, half: false }))].map(({ d, k, half }) => {
+                    {[...r.calc.absentDates.map((d) => ({ d, k: "absent" as const, half: false })), ...r.calc.halfDates.map((d) => ({ d, k: "absent" as const, half: true })), ...r.calc.sundayAll.map((c) => ({ d: c.date, k: "sunday" as const, half: false, why: c.why })), ...r.calc.lateDates.map((d) => ({ d, k: "late" as const, half: false }))].map(({ d, k, half, why }: { d: string; k: "absent" | "late" | "sunday"; half: boolean; why?: string }) => {
                       const w = r.waivers.find((x) => x.date === d && x.kind === k);
                       return (
-                        <span key={`${k}${d}`} className={cn("inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5", w ? "border-emerald-200 bg-emerald-50 text-emerald-900" : k === "late" ? "border-amber-200 bg-amber-50 text-amber-900" : "border-red-200 bg-red-50 text-red-900")}>
-                          {k === "late" ? "late" : half ? "half" : "absent"} {fmtDate(d)}
+                        <span key={`${k}${d}`} className={cn("inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5", w ? "border-emerald-200 bg-emerald-50 text-emerald-900" : k === "late" ? "border-amber-200 bg-amber-50 text-amber-900" : k === "sunday" ? "border-violet-200 bg-violet-50 text-violet-900" : "border-red-200 bg-red-50 text-red-900")} title={why}>
+                          {k === "late" ? "late" : k === "sunday" ? "Sunday cut" : half ? "half" : "absent"} {fmtDate(d)}
                           {w ? <button title={`Waived off: ${w.reason}. Click to undo`} onClick={() => undo(r, w)} className="opacity-70 hover:opacity-100"><Undo2Icon className="size-3" /></button>
                             : canWaive && <button title="Waive off (pay for this day)" onClick={() => setWaive({ row: r, date: d, kind: k })} className="opacity-70 hover:opacity-100"><CircleSlashIcon className="size-3" /></button>}
                         </span>
@@ -96,6 +96,7 @@ export function PayFromAttendance() {
                     })}
                   </div>
                   {r.calc.lopDays > 0 && <div className="mt-1 text-muted-foreground">{r.calc.lopDays} day{r.calc.lopDays === 1 ? "" : "s"} · −{rupees(r.calc.lopAmount)}{r.calc.lateAmount ? ` · late −${rupees(r.calc.lateAmount)}` : ""}</div>}
+                  {r.calc.sundayDays > 0 && <div className="mt-0.5 text-violet-800">{r.calc.sundayDays} Sunday{r.calc.sundayDays === 1 ? "" : "s"} not paid · −{rupees(r.calc.sundayAmount)}</div>}
                 </td>
                 <td className="text-xs tabular-nums"><div>{rupees(r.gross)} gross</div><div className="font-semibold">{rupees(r.net ?? 0)} net</div><div className="text-muted-foreground">{r.calc.paidDays}/{r.calc.payDays} days · {rupees(r.calc.perDay)}/day</div></td>
               </>)}
@@ -114,7 +115,7 @@ export function PayFromAttendance() {
   );
 }
 
-function WaiveDialog({ row, date, kind, period, onClose }: { row: Row; date: string; kind: "absent" | "late"; period: string; onClose: (ok?: boolean) => void }) {
+function WaiveDialog({ row, date, kind, period, onClose }: { row: Row; date: string; kind: "absent" | "late" | "sunday"; period: string; onClose: (ok?: boolean) => void }) {
   const { call } = useFlows();
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
@@ -128,7 +129,7 @@ function WaiveDialog({ row, date, kind, period, onClose }: { row: Row; date: str
   return (
     <Dialog open onOpenChange={(v) => !v && !busy && onClose()}>
       <DialogContent>
-        <DialogHeader><DialogTitle>Waive off · {row.name}</DialogTitle><DialogDescription>{kind === "late" ? "This late arrival will not count against the late-arrival rule." : `${fmtDate(date, true)} will be paid instead of counted as loss of pay.`}</DialogDescription></DialogHeader>
+        <DialogHeader><DialogTitle>Waive off · {row.name}</DialogTitle><DialogDescription>{kind === "sunday" ? `${fmtDate(date, true)} (weekly off) will be paid instead of deducted.` : kind === "late" ? "This late arrival will not count against the late-arrival rule." : `${fmtDate(date, true)} will be paid instead of counted as loss of pay.`}</DialogDescription></DialogHeader>
         <Field label="Why? (kept in the record)"><Input value={reason} maxLength={200} onChange={(e) => setReason(e.target.value)} placeholder="For example: was on official work, forgot to check in" /></Field>
         <DialogFooter><Button variant="outline" onClick={() => onClose()} disabled={busy}>Cancel</Button><Button onClick={go} disabled={busy || !reason.trim()}>{busy && <Spinner />} Waive off</Button></DialogFooter>
       </DialogContent>

@@ -19,7 +19,8 @@ import { useAttendance } from "@/components/attendance/use-attendance";
 import { fmtHours, STATUS_LABEL, type DayStatus } from "@/lib/attendance";
 import { BalanceLine, LeaveYearPanel, useYearBalance } from "@/components/attendance/leave-year";
 import { SalaryPanel } from "@/components/payroll/salary-panel";
-import { addMonths, fmtDate, fmtMonth, monthEnd, monthStart } from "@/lib/dates";
+import { addDays, addMonths, fmtDate, fmtMonth, monthEnd, monthStart } from "@/lib/dates";
+import { sundayCandidates } from "@/lib/payroll-calc";
 import { useFlows } from "@/lib/flow-store";
 import { pct1 } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -89,6 +90,13 @@ function MyMonth({ person, onPerson }: { person: string; onPerson: (id: string) 
   const lead = (new Date(from + "T00:00:00Z").getUTCDay() + 6) % 7; // Monday first
   const u = data?.users.find((x) => x.userId === person);
   const bal = useYearBalance(person, month.slice(0, 4));
+  // weekly offs (Sundays) that are not paid because the week was not worked enough — shown to the person too (dates only, never an amount)
+  const sundays = useMemo(() => {
+    const st = data?.settings ?? {};
+    const num = (v: string | undefined, d: number) => (v !== undefined && v !== "" && !isNaN(Number(v)) ? Number(v) : d);
+    const since = att.rows.filter((r) => r.userId === person).reduce((m, r) => (!m || r.date < m ? r.date : m), "");
+    return sundayCandidates(att.days(person, addDays(from, -6), addDays(to, 6)), { minWorkDays: num(st.PAY_MIN_WORK_DAYS, 3), sundayStreak: num(st.PAY_SUNDAY_STREAK, 4) }, from, to, new Set(), since);
+  }, [att, person, from, to, data?.settings]);
 
   return (
     <>
@@ -107,6 +115,13 @@ function MyMonth({ person, onPerson }: { person: string; onPerson: (id: string) 
         <StatCard dense label={<>On-time arrival <Hint>Days present without being late.</Hint></>} value={rep.present + rep.half ? pct1(rep.onTimePct) : "—"} />
         <StatCard dense label="Hours worked" value={fmtHours(rep.workedHours)} sub={`of ${fmtHours(rep.reqHours)} working hours${rep.overtimeHours ? ` · ${fmtHours(rep.overtimeHours)} overtime` : ""}`} />
       </div>
+      {sundays.length > 0 && (
+        <div className="mb-4 rounded-lg border border-violet-200 bg-violet-50 p-3 text-sm text-violet-900">
+          <b>{sundays.length === 1 ? "A Sunday is" : `${sundays.length} Sundays are`} not paid this month.</b> Company rule: at least 3 working days in a week, and not 4 days off in a row around a Sunday.
+          <ul className="mt-1 list-disc pl-5 text-xs">{sundays.map((c) => <li key={c.date}>{fmtDate(c.date, true)} — {c.why}</li>)}</ul>
+          <p className="mt-1 text-xs opacity-80">Payroll can still waive it (for example for official work).</p>
+        </div>
+      )}
       <Section title={`${userName(person)} · ${fmtMonth(month)}`} hint="Tap a day to see the punches. Admins can correct them there.">
         <div className="grid grid-cols-7 gap-1 text-center text-[11px] font-medium text-muted-foreground">{["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((d) => <div key={d}>{d}</div>)}</div>
         <div className="grid grid-cols-7 gap-1">

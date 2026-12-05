@@ -65,8 +65,9 @@ for (const [i, p] of TEAM.entries()) {
   id[p.key] = String(u.userId);
   csv.push(`${p.name},${p.role},${p.dept},${email},${mobile},${pin}`);
 }
-mkdirSync(path.join(here, "..", ".data"), { recursive: true });
-if (csv.length > 1) writeFileSync(path.join(here, "..", ".data", "sample-sign-in.csv"), csv.join("\n") + "\n");
+const csvPath = opt("--csv", path.join(here, "..", ".data", "sample-sign-in.csv"));
+mkdirSync(path.dirname(csvPath), { recursive: true });
+if (csv.length > 1) writeFileSync(csvPath, csv.join("\n") + "\n");
 
 console.log("Settings, holidays, notice…");
 if (brand && !resume) await act(BOSS, "saveSettings", { settings: { COMPANY_NAME: brand } });

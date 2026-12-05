@@ -82,6 +82,8 @@ export default function SettingsPage() {
             <Field label="Deduction for short days" hint="Standard: half day = half a day's salary, absent = a full day. Proportional: deduct for the hours not worked.">
               <NativeSelect value={v.PAY_PRORATE ?? "N"} onChange={set("PAY_PRORATE")}><option value="N">Standard (half / full day)</option><option value="Y">In proportion to hours worked</option></NativeSelect>
             </Field>
+            <Field label="Least days worked in a week" hint="A week with fewer worked days than this costs its Sunday (weekly off). 3 = at least 3 working days a week. 0 = rule off."><Input inputMode="numeric" value={v.PAY_MIN_WORK_DAYS ?? ""} onChange={set("PAY_MIN_WORK_DAYS")} /></Field>
+            <Field label="Days off in a row that cost the Sunday" hint="4 = if someone is absent 4 working days in a row around a Sunday (for example Fri, Sat, Mon, Tue), that Sunday is deducted too. 0 = rule off."><Input inputMode="numeric" value={v.PAY_SUNDAY_STREAK ?? ""} onChange={set("PAY_SUNDAY_STREAK")} /></Field>
             <Field label="Late arrivals per half-day cut" hint="0 = late arrivals never cost pay. 3 = every 3 late marks cost half a day." className="col-span-2"><Input inputMode="numeric" value={v.PAY_LATE_MARKS ?? ""} onChange={set("PAY_LATE_MARKS")} /></Field>
           </div>
         </Section>

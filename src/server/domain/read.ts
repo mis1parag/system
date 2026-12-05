@@ -247,6 +247,8 @@ export async function saveSettings(ctx: Ctx, d: Record<string, unknown>) {
     if (k === "PAY_REQ_HOURS") require_(v !== "" && !isNaN(Number(v)) && Number(v) >= 0 && Number(v) <= 24, "PAY_REQ_HOURS must be hours between 0 and 24 (0 = use the normal hours)");
     if (k === "PAY_OT_MULTIPLIER") require_(v !== "" && !isNaN(Number(v)) && Number(v) >= 0 && Number(v) <= 5, "PAY_OT_MULTIPLIER must be a number from 0 to 5");
     if (k === "PAY_OT_MIN_MINUTES") require_(/^\d{1,3}$/.test(v) && Number(v) <= 240, "PAY_OT_MIN_MINUTES must be a whole number of minutes (0 to 240)");
+    if (k === "PAY_MIN_WORK_DAYS") require_(/^[0-6]$/.test(v), "PAY_MIN_WORK_DAYS must be a whole number from 0 to 6 (0 = rule off)");
+    if (k === "PAY_SUNDAY_STREAK") require_(/^([0-9]|1[0-4])$/.test(v), "PAY_SUNDAY_STREAK must be a whole number from 0 to 14 (0 = rule off)");
     if (k === "PAY_PRORATE") require_(["Y", "N"].includes(v), "PAY_PRORATE must be Y or N");
     if (k === "PAY_LATE_MARKS") require_(/^\d{1,2}$/.test(v), "PAY_LATE_MARKS must be a whole number (0 = off)");
     if (k === "DIGEST_ENABLED" || k === "ATT_SELF_PUNCH" || k === "LEAVE_BLOCK_OVERDRAW" || k === "PAY_EMAIL_SLIPS" || k === "PAY_EMAIL_ATTACH") require_(["Y", "N"].includes(v), `${k} must be Y or N`);

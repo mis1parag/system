@@ -338,6 +338,36 @@ const html8 = slipHtml(doc8);
 ok(["fixed 30-day month", "Monthly salary", "Per-day salary", "Total working hours", "Actual worked hours", "Attendance deductions", "Total overtime hours", "Overtime payment", "Net payable salary"].every((t) => html8.includes(t)), "the printed statement shows monthly salary, per-day salary, working hours, worked hours, deductions, overtime hours, overtime payment and net payable");
 ok(!JSON.stringify(await bundle(ASHA)).includes("28944") && !JSON.stringify(await bundle(ASHA)).includes("944.44"), "Asha sees none of it in the app (only her downloaded slip)");
 
+// =============================================================== Sunday is not paid when the week was not worked (July 2026: Sundays 5, 12, 19, 26)
+section("weekly off (Sunday): at least 3 working days a week, and not 4 days off in a row");
+const jul = [];
+for (let n = 1; n <= 31; n++) {
+  const dd = String(n).padStart(2, "0"), date = `2026-07-${dd}`, dw = new Date(date + "T00:00:00Z").getUTCDay();
+  if (dw === 0) continue;
+  if ([6, 7, 8, 9].includes(n)) continue; // Mon–Thu absent: that week only 2 days worked
+  if ([17, 18, 20, 21].includes(n)) continue; // Fri, Sat, Mon, Tue absent: 4 in a row around Sunday 19
+  jul.push({ userId: ROHAN, checkIn: `${date} 09:00`, checkOut: `${date} 18:00` });
+}
+ok((await call(SA, "importAttendance", { rows: jul })).ok, "July attendance is in");
+const r7 = (await call(PAY, "payrollPreview", { period: "2026-07" })).data.rows.find((r) => r.userId === ROHAN);
+ok(r7.calc.sundayAll.map((c) => c.date).join() === "2026-07-12,2026-07-19" && r7.calc.sundayDays === 2 && r7.calc.sundayAmount === 2000, "two Sundays are deducted: the 12th (only 2 days worked that week) and the 19th (4 days off in a row around it)");
+ok(/worked 2 of the 3 days needed/.test(r7.calc.sundayAll[0].why) && /4 absent days in a row/.test(r7.calc.sundayAll[1].why), "each says why");
+ok(r7.calc.lopDays === 8 && r7.calc.paidDays === 20 && r7.net === 18200, `loss of pay 8 days + 2 Sundays = 10 days lost: paid days 20, net 30,000 − 1,800 PF − 8,000 − 2,000 = 18,200 → ${r7.net}`);
+ok(denied(await call(MEERA, "setPayWaiver", { userId: ROHAN, period: "2026-07", date: "2026-07-19", kind: "sunday", reason: "x" })), "only payroll can waive a Sunday");
+ok(!(await call(PAY, "setPayWaiver", { userId: ROHAN, period: "2026-07", date: "2026-07-26", kind: "sunday", reason: "x" })).ok, "a Sunday that is not being deducted cannot be waived");
+const gen7 = await call(PAY, "generatePaySlips", { period: "2026-07", userIds: [ROHAN] });
+const sl7 = (await call(PAY, "listSlips", { everyone: true, period: "2026-07" })).data.slips.find((x) => x.userId === ROHAN);
+ok(gen7.ok && sl7.deductions.some((d) => /Weekly off deducted \(2 Sundays\)/.test(d.label) && d.amount === 2000) && sl7.att.sundays.length === 2 && sl7.att.sundays[0].date === "2026-07-12", "the slip lists the deducted Sundays");
+const html7 = slipHtml((await call(PAY, "getSlip", { slipId: sl7.slipId })).data);
+ok(/Weekly off \(Sunday\) deducted/.test(html7) && html7.includes("12 Jul") && html7.includes("19 Jul") && /\+ 2 Sunday/.test(html7), "…and so does the printed statement (dates and reasons), so the person sees them");
+ok((await call(PAY, "setPayWaiver", { userId: ROHAN, period: "2026-07", date: "2026-07-19", kind: "sunday", reason: "official visit" })).ok, "payroll waives the 19th");
+const r7b = (await call(PAY, "payrollPreview", { period: "2026-07" })).data.rows.find((r) => r.userId === ROHAN);
+ok(r7b.calc.sundayDays === 1 && r7b.calc.sundayAll.length === 2 && r7b.net === 19200 && r7b.waivers.some((w) => w.kind === "sunday"), "waived: only one Sunday is cut, the waiver is listed, net 19,200");
+ok(!(await call(SA, "saveSettings", { settings: { PAY_MIN_WORK_DAYS: "7" } })).ok && !(await call(SA, "saveSettings", { settings: { PAY_SUNDAY_STREAK: "20" } })).ok && !(await call(SA, "saveSettings", { settings: { PAY_MIN_WORK_DAYS: "three" } })).ok && denied(await call(MEERA, "saveSettings", { settings: { PAY_MIN_WORK_DAYS: "2" } })), "the rule settings are validated and Super Admin only");
+ok((await call(SA, "saveSettings", { settings: { PAY_MIN_WORK_DAYS: "0", PAY_SUNDAY_STREAK: "0" } })).ok && (await call(PAY, "payrollPreview", { period: "2026-07" })).data.rows.find((r) => r.userId === ROHAN).calc.sundayAll.length === 0, "with both rules at 0 no Sunday is ever deducted");
+await call(SA, "saveSettings", { settings: { PAY_MIN_WORK_DAYS: "3", PAY_SUNDAY_STREAK: "4" } });
+ok(!JSON.stringify(await bundle(ROHAN)).includes("18200") && !JSON.stringify(await bundle(ROHAN)).includes("Weekly off deducted"), "Rohan sees no salary figure in the app");
+
 section("an entry can have its own people; each person sees only their steps");
 const two = await call(boss, "createFlow", { name: "Two step", fields: [{ key: "po", label: "PO", type: "text", required: true }, { key: "due", label: "Due", type: "date", required: true }], anchorField: "due", titleFields: ["po"], steps: [{ stepId: "s1", name: "First", assigneeId: ROHAN, rule: { base: "anchor", offsetDays: 0 } }, { stepId: "s2", name: "Second", assigneeId: ROHAN, rule: { base: "anchor", offsetDays: 1 } }] });
 ok(two.ok, `a two-step FMS: ${two.error ?? ""}`);

@@ -10,7 +10,7 @@ import { fail, forbid, newId, pub, require_, type Rec } from "../sheets/db.ts";
 import { isEmployee } from "../../lib/people.ts";
 import { Ctx } from "./ctx.ts";
 import { isPeriod, lines, preparesFor } from "./payroll.ts";
-import { isDate } from "./time.ts";
+import { addDays, isDate } from "./time.ts";
 
 const str = (v: unknown) => (v === undefined || v === null ? "" : String(v).trim());
 const alive = (rows: Rec[]) => rows.filter((r) => r.deleted !== "Y");
@@ -59,6 +59,7 @@ export function payRules(ctx: Ctx): PayRules {
     lateMarksPerHalf: Number(ctx.setting("PAY_LATE_MARKS", "0")) || 0,
     reqHours: num("PAY_REQ_HOURS", 0) || set.stdHours || 9, fullHours: set.fullHours,
     prorate: ctx.setting("PAY_PRORATE", "N") === "Y", otMultiplier: num("PAY_OT_MULTIPLIER", 1), otMinMinutes: num("PAY_OT_MIN_MINUTES", 30),
+    minWorkDays: num("PAY_MIN_WORK_DAYS", 3), sundayStreak: num("PAY_SUNDAY_STREAK", 4),
   };
 }
 
@@ -71,7 +72,12 @@ async function compute(ctx: Ctx, period: string): Promise<{ rows: Row[]; provisi
   const holidays = alive(await ctx.tx.rows("Holidays")).filter((h) => h.published !== "N");
   const cal = calFrom(ctx.settings, holidays as unknown as { date: string; flowId?: string }[]);
   const set = attSettings(ctx.settings);
-  const att = alive(await ctx.tx.rows("Attendance")).filter((a) => String(a.date) >= from && String(a.date) <= to) as unknown as AttendanceRow[];
+  // the week before and after the month too: a week that crosses a month end is judged whole for the weekly-off rules
+  const extFrom = addDays(from, -6), extTo = addDays(to, 6);
+  const allAtt = alive(await ctx.tx.rows("Attendance"));
+  const firstPunch = new Map<string, string>(); // when each person first appears in attendance
+  for (const a of allAtt) { const k = String(a.userId); if (!firstPunch.has(k) || String(a.date) < firstPunch.get(k)!) firstPunch.set(k, String(a.date)); }
+  const att = allAtt.filter((a) => String(a.date) >= extFrom && String(a.date) <= extTo) as unknown as AttendanceRow[];
   const leaves = (await ctx.tx.rows("Leaves")).filter((l) => l.status === "Approved") as unknown as LeaveRow[];
   const structs = new Map((await ctx.tx.rows("Salary_Structure")).map((r) => [String(r.userId), r]));
   const waivers = alive(await ctx.tx.rows("Pay_Waivers")).filter((w) => w.period === period);
@@ -85,14 +91,15 @@ async function compute(ctx: Ctx, period: string): Promise<{ rows: Row[]; provisi
     const earnings = st ? parse(st.earningsJson) : [], fixed = st ? parse(st.deductionsJson) : [];
     const gross = sum(earnings), fixedSum = sum(fixed);
     const mine = waivers.filter((w) => w.userId === id).map((w) => ({ waiverId: String(w.waiverId), date: String(w.date), kind: String(w.kind) as "absent" | "late", reason: String(w.reason) }));
-    const tracked = att.some((a) => a.userId === id) || leaves.some((l) => l.userId === id && l.startDate <= to && l.endDate >= from);
+    const tracked = att.some((a) => a.userId === id && String(a.date) >= from && String(a.date) <= to) || leaves.some((l) => l.userId === id && l.startDate <= to && l.endDate >= from);
     // someone with no attendance at all in the month (not on the system yet) is paid in full: nothing to measure
     const days = tracked ? personDays(att, leaves, id, from, to, ctx.clock.dt, cal, set) : [];
-    const calc = st ? calcPay({ period, days, gross, waivers: mine, rules }) : null;
+    const weekDays = tracked ? personDays(att, leaves, id, extFrom, extTo, ctx.clock.dt, cal, set) : [];
+    const calc = st ? calcPay({ period, days, weekDays, activeSince: firstPunch.get(id), gross, waivers: mine, rules }) : null;
     const slip = slips.find((s) => s.userId === id);
     rows.push({
       userId: id, name: String(u.name), empCode: String(u.empCode ?? ""), department: String(u.department ?? ""), hasStructure: !!st, gross, fixedDeductions: fixedSum, calc,
-      net: calc ? money(gross - fixedSum - calc.lopAmount - calc.lateAmount + calc.overtimeAmount) : null, slip: slip ? { slipId: String(slip.slipId), status: String(slip.status) } : null, waivers: mine,
+      net: calc ? money(gross - fixedSum - calc.lopAmount - calc.lateAmount - calc.sundayAmount + calc.overtimeAmount) : null, slip: slip ? { slipId: String(slip.slipId), status: String(slip.status) } : null, waivers: mine,
     });
   }
   rows.sort((a, b) => a.name.localeCompare(b.name));
@@ -111,15 +118,15 @@ export async function payrollPreview(ctx: Ctx, d: Record<string, unknown>) {
 export async function setPayWaiver(ctx: Ctx, d: Record<string, unknown>) {
   ctx.require("payroll", "edit", "Only people who run payroll can waive a deduction");
   const userId = str(d.userId), period = str(d.period), date = str(d.date), kind = str(d.kind);
-  require_(["absent", "late"].includes(kind), "Choose absent or late");
+  require_(["absent", "late", "sunday"].includes(kind), "Choose absent, late or sunday");
   require_(isPeriod(period) && isDate(date) && date.slice(0, 7) === period, "The day must be inside that month");
   forbid(userId !== ctx.actorId || ctx.isSuper, "You cannot waive your own deduction");
   forbid(await preparesFor(ctx, userId), "That person is outside your payroll access");
   const { rows } = await compute(ctx, period);
   const row = rows.find((r) => r.userId === userId);
   require_(row?.calc, "That person has no salary set yet");
-  const isThere = kind === "absent" ? row.calc.absentDates.includes(date) || row.calc.halfDates.includes(date) : row.calc.lateDates.includes(date);
-  require_(isThere, kind === "absent" ? "That day was not an absence or a half day" : "That day was not a late arrival");
+  const isThere = kind === "absent" ? row.calc.absentDates.includes(date) || row.calc.halfDates.includes(date) : kind === "sunday" ? row.calc.sundayAll.some((c) => c.date === date) : row.calc.lateDates.includes(date);
+  require_(isThere, kind === "absent" ? "That day was not an absence or a half day" : kind === "sunday" ? "That weekly off is not being deducted" : "That day was not a late arrival");
   const all = await ctx.tx.rows("Pay_Waivers");
   const have = all.find((w) => w.userId === userId && w.period === period && w.date === date && w.kind === kind && w.deleted !== "Y");
   if (d.waive === false) {
@@ -153,13 +160,14 @@ export async function generatePaySlips(ctx: Ctx, d: Record<string, unknown>) {
     const earnings = parse(st.earningsJson), deductions = parse(st.deductionsJson);
     if (r.calc.overtimeAmount > 0) earnings.push({ label: `Overtime pay (${r.calc.overtimeHours} h)`, amount: r.calc.overtimeAmount });
     if (r.calc.lopAmount > 0) deductions.push({ label: `Loss of pay (${r.calc.lopDays} day${r.calc.lopDays === 1 ? "" : "s"})`, amount: r.calc.lopAmount });
+    if (r.calc.sundayAmount > 0) deductions.push({ label: `Weekly off deducted (${r.calc.sundayDays} Sunday${r.calc.sundayDays === 1 ? "" : "s"})`, amount: r.calc.sundayAmount });
     if (r.calc.lateAmount > 0) deductions.push({ label: `Late arrivals (${r.calc.lateDeductDays} day)`, amount: r.calc.lateAmount });
     const gross = sum(earnings), ded = sum(deductions);
     require_(ded <= gross, `${r.name}: the deductions are more than the earnings`);
     const waived = r.waivers.length ? ` Waived off: ${r.waivers.map((w) => `${w.date.slice(8)}/${w.date.slice(5, 7)} (${w.reason})`).join("; ").slice(0, 200)}.` : "";
     const att = { daysInMonth: r.calc.daysInMonth, present: r.calc.present, half: r.calc.half, leave: r.calc.leave, off: r.calc.offDays, lop: r.calc.lopDays, late: r.calc.lateDates.length, lateDeducted: r.calc.lateDeductDays, waived: r.waivers.length, provisional,
       payDays: r.calc.payDays, monthly: sum(parse(st.earningsJson)), perDay: r.calc.perDay, reqHoursPerDay: r.calc.reqHoursPerDay, reqHours: r.calc.reqHours, workedHours: r.calc.workedHours,
-      lopAmount: r.calc.lopAmount, lateAmount: r.calc.lateAmount, otHours: r.calc.overtimeHours, otAmount: r.calc.overtimeAmount, otRate: r.calc.hourlyRate, otMultiplier: r.calc.otMultiplier, prorate: r.calc.prorate };
+      lopAmount: r.calc.lopAmount, lateAmount: r.calc.lateAmount, sundayAmount: r.calc.sundayAmount, sundays: r.calc.sundayDates.map((c) => ({ date: c.date, why: c.why })), otHours: r.calc.overtimeHours, otAmount: r.calc.overtimeAmount, otRate: r.calc.hourlyRate, otMultiplier: r.calc.otMultiplier, prorate: r.calc.prorate };
     const fields = { daysPaid: r.calc.paidDays, earningsJson: JSON.stringify(earnings), deductionsJson: JSON.stringify(deductions), gross, totalDeductions: ded, net: money(gross - ded), note: `Worked out from attendance.${waived}`.slice(0, 300), attJson: JSON.stringify(att) };
     if (old) { Object.assign(old, fields); replaced++; ctx.tx.audit("Salary slip regenerated", "Salary_Slips", String(old.slipId), null, { employee: r.userId, period, net: fields.net }); }
     else { const s = ctx.tx.insert("Salary_Slips", { slipId: newId("SLP"), userId: r.userId, period, ...fields, status: "Draft", createdBy: ctx.actorId, createdAt: ctx.clock.stamp, publishedBy: "", publishedAt: "", viewedAt: "", deleted: "", emailedAt: "" }); made++; ctx.tx.audit("Salary slip prepared", "Salary_Slips", String(s.slipId), null, { employee: r.userId, period, from: "attendance" }); }

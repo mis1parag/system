@@ -6,7 +6,7 @@ export interface SlipLine { label: string; amount: number }
 export interface SlipDoc {
   slip: { slipId: string; period: string; daysPaid: number | null; earnings: SlipLine[]; deductions: SlipLine[]; gross: number; totalDeductions: number; net: number; note: string; status: string; publishedAt: string; att?: { daysInMonth: number; present: number; half: number; leave: number; off: number; lop: number; late: number; lateDeducted: number; waived: number; provisional?: boolean;
     /** the 30-day-month statement (slips made from attendance) */
-    payDays?: number; monthly?: number; perDay?: number; reqHoursPerDay?: number; reqHours?: number; workedHours?: number; lopAmount?: number; lateAmount?: number; otHours?: number; otAmount?: number; otRate?: number; otMultiplier?: number; prorate?: boolean } | null };
+    payDays?: number; monthly?: number; perDay?: number; reqHoursPerDay?: number; reqHours?: number; workedHours?: number; lopAmount?: number; lateAmount?: number; otHours?: number; otAmount?: number; otRate?: number; otMultiplier?: number; prorate?: boolean; sundayAmount?: number; sundays?: { date: string; why: string }[] } | null };
   employee: { name: string; empCode: string; department: string; designation?: string; joinDate?: string };
   company: string;
 }
@@ -24,13 +24,15 @@ export function slipHtml(o: SlipDoc): string {
   const a = s.att;
   const att = a ? `<div class="att"><b>Attendance</b><span>Days in month <i>${a.daysInMonth}</i></span><span>Paid days <i>${s.daysPaid ?? a.daysInMonth}</i></span><span>Present <i>${a.present}${a.half ? ` + ${a.half} half` : ""}</i></span><span>Leave <i>${a.leave}</i></span><span>Weekly off / holidays <i>${a.off}</i></span><span>Loss of pay <i>${a.lop}</i></span>${a.waived ? `<span>Waived off <i>${a.waived}</i></span>` : ""}${a.provisional ? "<span class=\"prov\">Month not finished — days still to come counted as paid</span>" : ""}</div>` : "";
   const hrs = (n: number | undefined) => `${Math.round((n ?? 0) * 100) / 100} h`;
-  const dedAtt = a ? Math.round(((a.lopAmount ?? 0) + (a.lateAmount ?? 0)) * 100) / 100 : 0;
+  const dedAtt = a ? Math.round(((a.lopAmount ?? 0) + (a.lateAmount ?? 0) + (a.sundayAmount ?? 0)) * 100) / 100 : 0;
+  const sun = a?.sundays?.length ? `<tr><td colspan="2" class="sun"><b>Weekly off (Sunday) deducted:</b> ${a.sundays.map((x) => `${esc(fmtDate(x.date, true))} — ${esc(x.why)}`).join("; ")}</td></tr>` : "";
   const calc = a && a.payDays ? `<div class="calc"><b>How this salary is worked out — fixed ${a.payDays}-day month</b><table>
     <tr><td>Monthly salary (basic, ${a.payDays}-day basis)</td><td class="n">${rupees(a.monthly ?? 0)}</td></tr>
     <tr><td>Per-day salary (monthly ÷ ${a.payDays})</td><td class="n">${rupees(a.perDay ?? 0)}</td></tr>
     <tr><td>Total working hours (${esc(String(a.reqHoursPerDay ?? ""))} h × working days)</td><td class="n">${hrs(a.reqHours)}</td></tr>
     <tr><td>Actual worked hours</td><td class="n">${hrs(a.workedHours)}</td></tr>
-    <tr><td>Attendance deductions (${a.lop} day${a.lop === 1 ? "" : "s"} of loss of pay${a.lateDeducted ? ` + ${a.lateDeducted} late-mark` : ""}${a.prorate ? ", in proportion to hours" : ""})</td><td class="n">− ${rupees(dedAtt)}</td></tr>
+    <tr><td>Attendance deductions (${a.lop} day${a.lop === 1 ? "" : "s"} of loss of pay${a.lateDeducted ? ` + ${a.lateDeducted} late-mark` : ""}${a.sundays?.length ? ` + ${a.sundays.length} Sunday` : ""}${a.prorate ? ", in proportion to hours" : ""})</td><td class="n">− ${rupees(dedAtt)}</td></tr>
+    ${sun}
     <tr><td>Total overtime hours</td><td class="n">${hrs(a.otHours)}</td></tr>
     <tr><td>Overtime payment (${rupees(a.otRate ?? 0)} per hour${a.otMultiplier && a.otMultiplier !== 1 ? ` × ${a.otMultiplier}` : ""})</td><td class="n">+ ${rupees(a.otAmount ?? 0)}</td></tr>
     <tr class="tot"><td>Net payable salary</td><td class="n">${rupees(s.net)}</td></tr></table></div>` : "";
@@ -52,7 +54,7 @@ export function slipHtml(o: SlipDoc): string {
   tbody tr:nth-child(even) td:not(.gap){background:#fafbfd}
   tfoot td{padding:10px;font-weight:700;border-top:2px solid #1a1f36}
   .att{margin-top:12px;display:flex;flex-wrap:wrap;gap:6px 16px;padding:9px 14px;border:1px solid #e3e8ee;border-radius:8px;font-size:12px;color:#3c4257}.att b{color:#1a1f36}.att i{font-style:normal;font-weight:600;color:#1a1f36}.att .prov{color:#983705}
-  .calc{margin-top:12px;border:1px solid #e3e8ee;border-radius:8px;padding:10px 14px;font-size:12px}.calc table{margin-top:6px}.calc td{padding:4px 2px;border-bottom:1px solid #eef0f4}.calc tr.tot td{border-top:2px solid #1a1f36;border-bottom:none;font-weight:700;padding-top:6px}
+  .calc{margin-top:12px;border:1px solid #e3e8ee;border-radius:8px;padding:10px 14px;font-size:12px}.calc table{margin-top:6px}.calc td{padding:4px 2px;border-bottom:1px solid #eef0f4}.calc td.sun{color:#983705;font-size:11.5px}.calc tr.tot td{border-top:2px solid #1a1f36;border-bottom:none;font-weight:700;padding-top:6px}
   .net{margin-top:18px;display:flex;justify-content:space-between;align-items:center;gap:16px;background:#efeeff;border:1px solid #d6d9ff;border-radius:10px;padding:14px 18px}
   .net .lab{font-size:11px;text-transform:uppercase;letter-spacing:.1em;color:#4b3fd6}.net .amt{font-size:26px;font-weight:700;color:#1a1f36;font-variant-numeric:tabular-nums}
   .words{margin-top:8px;font-size:12px;color:#3c4257}.words b{color:#1a1f36}
